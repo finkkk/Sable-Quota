@@ -11,6 +11,7 @@
   "command.sable_quota.list_loaded": "- %s：维度 %s，坐标 [%s, %s, %s]（当前已加载）",
   "command.sable_quota.list_unloaded": "- %s：维度 %s，坐标 [%s, %s, %s]（未加载，最后已知位置）",
   "command.sable_quota.list_unknown": "- %s：暂时没有可用坐标；结构加载后可自动获取。",
+  "command.sable_quota.list_copy_uuid": "点击复制结构 UUID",
   "command.sable_quota.source.player_override": "个人设置",
   "command.sable_quota.source.operator_default": "OP 默认值",
   "command.sable_quota.source.player_default": "普通玩家默认值",

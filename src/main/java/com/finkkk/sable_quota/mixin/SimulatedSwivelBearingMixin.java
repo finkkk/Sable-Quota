@@ -16,24 +16,35 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import java.util.UUID;
 
-/** 检查旋转轴承的延迟装配；无法确认发起玩家的自动化装配会被拒绝。 */
+/**
+ * 校验 Simulated 1.3.x 旋转轴承（{@code SwivelBearingBlockEntity#assemble}）的跨 Tick 延迟装配。
+ *
+ * <p>玩家空手右键旋转轴承仅设置 {@code assembleNextTick = true}，真正创建 Sub-Level 发生在下一 Tick 的
+ * {@code assemble()} 中。本 Mixin 从 {@link QuotaCreationContext} 取回发起玩家并复核额度；
+ * 无法确认发起玩家的自动化触发或已超额的请求都会被直接拒绝。</p>
+ */
 @Pseudo
 @Mixin(targets = "dev.simulated_team.simulated.content.blocks.swivel_bearing.SwivelBearingBlockEntity", remap = false)
 public abstract class SimulatedSwivelBearingMixin {
 
     @Unique
     private boolean sableQuota$creationContextStarted;
+    @Unique
+    private UUID sableQuota$previousOwner;
 
     @Dynamic("目标方法来自可选的 Simulated 模组")
     @Inject(method = "assemble", at = @At("HEAD"), cancellable = true, remap = false)
     private void sableQuota$blockAssembly(CallbackInfo callback) {
+        sableQuota$creationContextStarted = false;
+        sableQuota$previousOwner = null;
+
         BlockEntity bearing = (BlockEntity) (Object) this;
         if (!(bearing.getLevel() instanceof ServerLevel level)) {
             return;
         }
 
         UUID ownerId = QuotaCreationContext.consumeSwivelBearing(level, bearing.getBlockPos());
-        if (ownerId == null || !QuotaService.tryBeginCreation(level.getServer(), ownerId)) {
+        if (ownerId == null || !QuotaService.hasCapacity(level.getServer(), ownerId)) {
             ServerPlayer player = ownerId == null ? null : level.getServer().getPlayerList().getPlayer(ownerId);
             if (player != null) {
                 QuotaFeedback.sendCreationBlocked(player);
@@ -42,6 +53,7 @@ public abstract class SimulatedSwivelBearingMixin {
             return;
         }
 
+        sableQuota$previousOwner = QuotaCreationContext.beginScoped(ownerId);
         sableQuota$creationContextStarted = true;
     }
 
@@ -49,7 +61,8 @@ public abstract class SimulatedSwivelBearingMixin {
     @Inject(method = "assemble", at = @At("RETURN"), remap = false)
     private void sableQuota$clearCreationContext(CallbackInfo callback) {
         if (sableQuota$creationContextStarted) {
-            QuotaCreationContext.end();
+            QuotaCreationContext.restore(sableQuota$previousOwner);
+            sableQuota$previousOwner = null;
             sableQuota$creationContextStarted = false;
         }
     }

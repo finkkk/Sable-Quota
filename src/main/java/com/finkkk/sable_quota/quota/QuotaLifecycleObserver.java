@@ -9,7 +9,16 @@ import net.minecraft.server.level.ServerLevel;
 
 import java.util.UUID;
 
-/** 将 Sable 的创建、卸载和删除生命周期同步到持久化配额数据。 */
+/**
+ * 监听 Sable 单个维度容器的生命周期事件，将结构的创建、卸载与永久移除同步到 {@link QuotaSavedData}。
+ *
+ * <p>核心语义：</p>
+ * <ul>
+ *     <li>{@link #onSubLevelAdded(SubLevel)}：消费当前线程的待归属玩家上下文并登记所有权。</li>
+ *     <li>{@link SubLevelRemovalReason#UNLOADED}：仅更新最后已知坐标，绝不释放额度，防止卸载绕过限制。</li>
+ *     <li>{@link SubLevelRemovalReason#REMOVED}：永久移除结构时释放玩家名额并清理持久化记录。</li>
+ * </ul>
+ */
 public final class QuotaLifecycleObserver implements SubLevelObserver {
 
     private final ServerLevel level;
@@ -22,8 +31,8 @@ public final class QuotaLifecycleObserver implements SubLevelObserver {
     public void onSubLevelAdded(SubLevel subLevel) {
         UUID ownerId = QuotaCreationContext.consumeCurrentOwner();
         if (ownerId == null) {
-            // Sable 没有玩家 owner 字段。无法归属的系统/第三方创建必须静默放行，
-            // 不能为了强行计数而误记到其他玩家或破坏结构。
+            // Sable 本身没有玩家所有者字段，且磁盘重加载也会触发 onSubLevelAdded；
+            // 无法归属的系统、世界生成或未接入 API 的第三方创建必须静默放行，不能误记到无关玩家。
             return;
         }
 

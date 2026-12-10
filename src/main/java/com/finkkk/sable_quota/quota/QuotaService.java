@@ -4,27 +4,40 @@ import com.finkkk.sable_quota.QuotaConfig;
 import com.mojang.authlib.GameProfile;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.players.GameProfileCache;
 
 import java.util.UUID;
 
-/** 配额业务层：所有入口统一在这里解析个人覆盖、OP 默认值与普通默认值。 */
+/**
+ * 配额核心业务层：所有入口统一通过本类解析有效上限与剩余容量。
+ *
+ * <p>有效上限按固定优先级计算：{@code 个人覆盖 > OP 默认值 > 普通玩家默认值}。
+ * OP 状态不做缓存，确保玩家获得或失去管理员权限后下一次判定立即生效。</p>
+ */
 public final class QuotaService {
 
     private QuotaService() {
     }
 
+    /** 判断在线玩家是否仍有可用额度（上限为 {@code -1} 时始终返回 {@code true}）。 */
     public static boolean hasCapacity(ServerPlayer player) {
         QuotaSavedData data = QuotaSavedData.get(player.getServer());
         int limit = getLimitInfo(player.getServer(), player.getGameProfile(), data).limit();
         return limit < 0 || data.countOwnedBy(player.getUUID()) < limit;
     }
 
+    /** 按 UUID 判断玩家（可离线）是否仍有可用额度。 */
     public static boolean hasCapacity(MinecraftServer server, UUID playerId) {
         QuotaSavedData data = QuotaSavedData.get(server);
         int limit = getLimit(server, playerId, data);
         return limit < 0 || data.countOwnedBy(playerId) < limit;
     }
 
+    /**
+     * 检查额度并为当前线程建立一次性创建上下文（由 Tick 结束兜底清理）。
+     *
+     * @return 有可用额度且上下文已建立时返回 {@code true}
+     */
     public static boolean tryBeginCreation(ServerPlayer player) {
         if (!hasCapacity(player)) {
             return false;
@@ -33,6 +46,9 @@ public final class QuotaService {
         return true;
     }
 
+    /**
+     * 检查额度并为当前线程建立一次性创建上下文（按 UUID，兼容延迟装配）。
+     */
     public static boolean tryBeginCreation(MinecraftServer server, UUID playerId) {
         if (!hasCapacity(server, playerId)) {
             return false;
@@ -45,7 +61,7 @@ public final class QuotaService {
         return QuotaSavedData.get(server).countOwnedBy(playerId);
     }
 
-    /** 一次读取同一份 SavedData，供 Action Bar 等只需要数量与上限的场景使用。 */
+    /** 一次读取同一份 SavedData，供 Action Bar 等只需要“已用/上限”的场景使用。 */
     public static QuotaUsage getUsage(MinecraftServer server, UUID playerId) {
         QuotaSavedData data = QuotaSavedData.get(server);
         return new QuotaUsage(data.countOwnedBy(playerId), getLimit(server, playerId, data));
@@ -69,18 +85,30 @@ public final class QuotaService {
         return getLimit(server, playerId, QuotaSavedData.get(server));
     }
 
+    /**
+     * 解析离线或在线玩家的有效上限：
+     * 优先检查个人覆盖值以跳过档案缓存查询；无覆盖时再通过在线玩家、{@link GameProfileCache}
+     * 或最小 UUID {@link GameProfile} 校验 OP 身份（{@code ServerOpList} 按 UUID 索引）。
+     */
     private static int getLimit(MinecraftServer server, UUID playerId, QuotaSavedData data) {
-        ServerPlayer onlinePlayer = server.getPlayerList().getPlayer(playerId);
-        if (onlinePlayer != null) {
-            return getLimitInfo(server, onlinePlayer.getGameProfile(), data).limit();
+        Integer override = data.getPlayerLimitOverride(playerId);
+        if (override != null) {
+            return override;
         }
 
-        return server.getProfileCache().get(playerId)
-                .map(profile -> getLimitInfo(server, profile, data).limit())
-                .orElseGet(() -> {
-                    Integer override = data.getPlayerLimitOverride(playerId);
-                    return override != null ? override : QuotaConfig.defaultPlayerLimit();
-                });
+        ServerPlayer onlinePlayer = server.getPlayerList().getPlayer(playerId);
+        if (onlinePlayer != null) {
+            return resolveRoleDefault(server, onlinePlayer.getGameProfile());
+        }
+
+        GameProfileCache profileCache = server.getProfileCache();
+        GameProfile profile = profileCache == null
+                ? null
+                : profileCache.get(playerId).orElse(null);
+        if (profile == null) {
+            profile = new GameProfile(playerId, "");
+        }
+        return resolveRoleDefault(server, profile);
     }
 
     public static LimitInfo getLimitInfo(MinecraftServer server, GameProfile profile) {
@@ -99,6 +127,12 @@ public final class QuotaService {
         return new LimitInfo(QuotaConfig.defaultPlayerLimit(), LimitSource.PLAYER_DEFAULT);
     }
 
+    private static int resolveRoleDefault(MinecraftServer server, GameProfile profile) {
+        return server.getPlayerList().isOp(profile)
+                ? QuotaConfig.defaultOperatorLimit()
+                : QuotaConfig.defaultPlayerLimit();
+    }
+
     public static void setPlayerLimit(MinecraftServer server, UUID playerId, int limit) {
         QuotaSavedData.get(server).setPlayerLimitOverride(playerId, limit);
     }
@@ -110,6 +144,11 @@ public final class QuotaService {
     /** 返回缺少玩家上下文时供第三方集成使用的普通玩家默认上限。 */
     public static int getLimit() {
         return QuotaConfig.defaultPlayerLimit();
+    }
+
+    /** 统一格式化上限数值，负数（-1）统一显示为无限符号 {@code ∞}。 */
+    public static String formatLimit(int limit) {
+        return limit < 0 ? "∞" : Integer.toString(limit);
     }
 
     public record LimitInfo(int limit, LimitSource source) {

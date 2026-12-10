@@ -1,5 +1,12 @@
 package com.finkkk.sable_quota.command;
 
+import com.finkkk.sable_quota.QuotaConfig;
+import com.finkkk.sable_quota.SableQuota;
+import com.finkkk.sable_quota.localization.ServerTranslations;
+import com.finkkk.sable_quota.quota.QuotaSavedData;
+import com.finkkk.sable_quota.quota.QuotaService;
+import com.finkkk.sable_quota.quota.StructureDeletionService;
+import com.finkkk.sable_quota.quota.StructureLocationService;
 import com.mojang.authlib.GameProfile;
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
@@ -7,16 +14,15 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.exceptions.SimpleCommandExceptionType;
-import com.finkkk.sable_quota.QuotaConfig;
-import com.finkkk.sable_quota.SableQuota;
-import com.finkkk.sable_quota.localization.ServerTranslations;
-import com.finkkk.sable_quota.quota.QuotaService;
-import com.finkkk.sable_quota.quota.StructureDeletionService;
-import com.finkkk.sable_quota.quota.StructureLocationService;
+import com.mojang.brigadier.suggestion.SuggestionProvider;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.commands.arguments.GameProfileArgument;
+import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.MinecraftServer;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 
@@ -24,10 +30,26 @@ import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 
-/** 注册并实现查询、定位与管理玩家结构额度的服务端指令。 */
+/**
+ * 注册并实现 {@code /sablequota} 服务端管理与查询指令。
+ *
+ * <p>普通玩家可查询自身配额与结构列表（支持点击列表条目复制结构 UUID）；
+ * 查询他人、修改上限、强制跨维度删除结构与重载配置均要求权限等级 2。</p>
+ */
 public final class SableQuotaCommands {
 
     private static final int STRUCTURES_PER_PAGE = 10;
+    private static final int ADMIN_PERMISSION_LEVEL = 2;
+
+    /** 为 {@code /sablequota delete <structure_id>} 提供当前已追踪结构的 UUID 自动补全。 */
+    private static final SuggestionProvider<CommandSourceStack> SUGGEST_TRACKED_STRUCTURES = (context, builder) ->
+            SharedSuggestionProvider.suggest(
+                    QuotaSavedData.get(context.getSource().getServer())
+                            .getAllTrackedStructureIds()
+                            .stream()
+                            .map(UUID::toString),
+                    builder);
+
     private SableQuotaCommands() {
     }
 
@@ -37,7 +59,7 @@ public final class SableQuotaCommands {
                         .executes(context -> sendQuota(
                                 context.getSource().getPlayerOrException().getGameProfile(), context.getSource()))
                         .then(Commands.argument("player", GameProfileArgument.gameProfile())
-                                .requires(source -> source.hasPermission(2))
+                                .requires(source -> source.hasPermission(ADMIN_PERMISSION_LEVEL))
                                 .executes(context -> sendQuota(getSingleProfile(context), context.getSource()))))
                 .then(Commands.literal("list")
                         .executes(context -> listStructures(
@@ -49,7 +71,7 @@ public final class SableQuotaCommands {
                                                 context.getSource(),
                                                 IntegerArgumentType.getInteger(context, "page")))))
                         .then(Commands.argument("player", GameProfileArgument.gameProfile())
-                                .requires(source -> source.hasPermission(2))
+                                .requires(source -> source.hasPermission(ADMIN_PERMISSION_LEVEL))
                                 .executes(context -> listStructures(
                                         getSingleProfile(context), context.getSource(), 1))
                                 .then(Commands.argument("page", IntegerArgumentType.integer(1))
@@ -57,30 +79,31 @@ public final class SableQuotaCommands {
                                                 getSingleProfile(context), context.getSource(),
                                                 IntegerArgumentType.getInteger(context, "page"))))))
                 .then(Commands.literal("set")
-                        .requires(source -> source.hasPermission(2))
+                        .requires(source -> source.hasPermission(ADMIN_PERMISSION_LEVEL))
                         .then(Commands.argument("player", GameProfileArgument.gameProfile())
                                 .then(Commands.argument("amount", IntegerArgumentType.integer(-1))
                                         .executes(SableQuotaCommands::setQuota))))
                 .then(Commands.literal("add")
-                        .requires(source -> source.hasPermission(2))
+                        .requires(source -> source.hasPermission(ADMIN_PERMISSION_LEVEL))
                         .then(Commands.argument("player", GameProfileArgument.gameProfile())
                                 .then(Commands.argument("amount", IntegerArgumentType.integer(1))
                                         .executes(context -> adjustQuota(context, LimitAdjustment.ADD)))))
                 .then(Commands.literal("remove")
-                        .requires(source -> source.hasPermission(2))
+                        .requires(source -> source.hasPermission(ADMIN_PERMISSION_LEVEL))
                         .then(Commands.argument("player", GameProfileArgument.gameProfile())
                                 .then(Commands.argument("amount", IntegerArgumentType.integer(1))
                                         .executes(context -> adjustQuota(context, LimitAdjustment.REMOVE)))))
                 .then(Commands.literal("reset")
-                        .requires(source -> source.hasPermission(2))
+                        .requires(source -> source.hasPermission(ADMIN_PERMISSION_LEVEL))
                         .then(Commands.argument("player", GameProfileArgument.gameProfile())
                                 .executes(SableQuotaCommands::resetQuota)))
                 .then(Commands.literal("delete")
-                        .requires(source -> source.hasPermission(2))
+                        .requires(source -> source.hasPermission(ADMIN_PERMISSION_LEVEL))
                         .then(Commands.argument("structure_id", StringArgumentType.word())
+                                .suggests(SUGGEST_TRACKED_STRUCTURES)
                                 .executes(SableQuotaCommands::deleteStructure)))
                 .then(Commands.literal("reload")
-                        .requires(source -> source.hasPermission(2))
+                        .requires(source -> source.hasPermission(ADMIN_PERMISSION_LEVEL))
                         .executes(SableQuotaCommands::reloadConfig)));
     }
 
@@ -137,7 +160,7 @@ public final class SableQuotaCommands {
 
         context.getSource().sendSuccess(() -> ServerTranslations.text(context.getSource(),
                 removed ? "command.sable_quota.reset" : "command.sable_quota.reset_no_override",
-                targetName, formatLimit(effectiveLimit.limit())), true);
+                targetName, QuotaService.formatLimit(effectiveLimit.limit())), true);
         return Command.SINGLE_SUCCESS;
     }
 
@@ -155,6 +178,7 @@ public final class SableQuotaCommands {
             return 0;
         }
 
+        // 使用 long 计算后再裁剪至 [0, Integer.MAX_VALUE]，防止大数值加减发生整型溢出。
         long adjustedLimit = (long) currentLimit + (long) adjustment.direction() * amount;
         int newLimit = (int) Math.max(0L, Math.min(Integer.MAX_VALUE, adjustedLimit));
         QuotaService.setPlayerLimit(server, target.getId(), newLimit);
@@ -191,8 +215,11 @@ public final class SableQuotaCommands {
         for (UUID structureId : pageStructures) {
             var located = StructureLocationService.locate(server, structureId);
             if (located.isEmpty()) {
-                source.sendSuccess(() -> ServerTranslations.text(source,
-                        "command.sable_quota.list_unknown", structureId.toString()), false);
+                MutableComponent unknownLine = withCopyUuidStyle(
+                        source,
+                        ServerTranslations.text(source, "command.sable_quota.list_unknown", structureId.toString()),
+                        structureId);
+                source.sendSuccess(() -> unknownLine, false);
                 continue;
             }
             sendStructureLocation(source, located.orElseThrow());
@@ -206,9 +233,23 @@ public final class SableQuotaCommands {
                 ? "command.sable_quota.list_loaded"
                 : "command.sable_quota.list_unloaded";
         var blockPos = structure.blockPos();
-        source.sendSuccess(() -> ServerTranslations.text(source, translationKey,
-                structure.structureId().toString(), structure.dimension().toString(),
-                blockPos.getX(), blockPos.getY(), blockPos.getZ()), false);
+        MutableComponent line = withCopyUuidStyle(
+                source,
+                ServerTranslations.text(source, translationKey,
+                        structure.structureId().toString(), structure.dimension().toString(),
+                        blockPos.getX(), blockPos.getY(), blockPos.getZ()),
+                structure.structureId());
+        source.sendSuccess(() -> line, false);
+    }
+
+    /** 为列表条目附加原版点击复制 UUID 与悬浮提示，方便管理员执行删除指令（无需客户端模组）。 */
+    private static MutableComponent withCopyUuidStyle(CommandSourceStack source,
+                                                      MutableComponent component,
+                                                      UUID structureId) {
+        Component hoverTip = ServerTranslations.text(source, "command.sable_quota.list_copy_uuid");
+        return component.withStyle(style -> style
+                .withClickEvent(new ClickEvent(ClickEvent.Action.COPY_TO_CLIPBOARD, structureId.toString()))
+                .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, hoverTip)));
     }
 
     private static int reloadConfig(CommandContext<CommandSourceStack> context) {
@@ -216,8 +257,8 @@ public final class SableQuotaCommands {
             QuotaConfig.reloadFromDisk();
             context.getSource().sendSuccess(() -> ServerTranslations.text(context.getSource(),
                     "command.sable_quota.reload_success",
-                    formatLimit(QuotaConfig.defaultPlayerLimit()),
-                    formatLimit(QuotaConfig.defaultOperatorLimit())), true);
+                    QuotaService.formatLimit(QuotaConfig.defaultPlayerLimit()),
+                    QuotaService.formatLimit(QuotaConfig.defaultOperatorLimit())), true);
             return Command.SINGLE_SUCCESS;
         } catch (Exception exception) {
             SableQuota.LOGGER.warn("Failed to reload Sable Quota config", exception);
@@ -269,10 +310,6 @@ public final class SableQuotaCommands {
                     "command.sable_quota.delete_failed", structureId.toString(), safeMessage(exception)));
             return 0;
         }
-    }
-
-    private static String formatLimit(int limit) {
-        return limit < 0 ? "∞" : Integer.toString(limit);
     }
 
     private static String safeMessage(Exception exception) {

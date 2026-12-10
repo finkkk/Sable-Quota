@@ -17,7 +17,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import java.util.UUID;
 
-/** 在 Sable 分配碎片结构前执行最后一道额度检查。 */
+/**
+ * 在 Sable 自动拆分碎片结构前执行最后一道额度兜底检查。
+ *
+ * <p>玩家手动破坏方块触发的断裂优先由 {@code StructureSplitGuard} 在方块移除前拦截；
+ * 对于非玩家直接破坏触发的分裂（如爆炸、流体、机械破坏等），本 Mixin 会在每次迭代分配碎片前
+ * 拦截 {@code BoundingBox3i.from(Iterable)} 之后的组装流程，避免无限制产生超额碎片。</p>
+ */
 @Mixin(value = SubLevelHeatMapManager.class, remap = false)
 public abstract class SubLevelHeatMapManagerMixin {
 

@@ -9,7 +9,7 @@ import net.minecraft.server.level.ServerPlayer;
 
 import java.util.UUID;
 
-/** 统一生成并发送配额相关的 Action Bar 提示。 */
+/** 统一生成并向玩家发送配额相关的 Action Bar 提示。 */
 public final class QuotaFeedback {
 
     private static final String CREATION_BLOCKED = "message.sable_quota.creation_blocked";
@@ -20,28 +20,28 @@ public final class QuotaFeedback {
     private QuotaFeedback() {
     }
 
-    /** 发送创建额度不足提示，并兼容配置文件中的自定义文本。 */
+    /** 发送创建额度不足提示，并兼容配置文件中的自定义模板文本。 */
     public static void sendCreationBlocked(ServerPlayer player) {
         QuotaService.QuotaStatus status = QuotaService.getStatus(player);
         int owned = status.owned();
-        int limit = status.limitInfo().limit();
+        String formattedLimit = QuotaService.formatLimit(status.limitInfo().limit());
         String configuredMessage = QuotaConfig.creationBlockedMessage();
         Component message = configuredMessage.isBlank()
-                ? ServerTranslations.text(player, CREATION_BLOCKED, owned, limit)
+                ? ServerTranslations.text(player, CREATION_BLOCKED, owned, formattedLimit)
                 : Component.literal(configuredMessage
                         .replace("{owned}", Integer.toString(owned))
-                        .replace("{limit}", Integer.toString(limit)));
+                        .replace("{limit}", formattedLimit));
         sendActionBar(player, message, ChatFormatting.RED);
     }
 
-    /** 发送“本次破坏会造成超额断裂”的提示。 */
+    /** 发送“本次破坏会造成超额断裂”的拦截提示。 */
     public static void sendSplitBlocked(ServerPlayer player, int owned, int limit) {
         sendActionBar(player,
-                ServerTranslations.text(player, SPLIT_BLOCKED, owned, limit),
+                ServerTranslations.text(player, SPLIT_BLOCKED, owned, QuotaService.formatLimit(limit)),
                 ChatFormatting.RED);
     }
 
-    /** 发送高风险多结构命令已被禁用的提示。 */
+    /** 发送高风险多结构 Sable 调试命令已被禁用的提示。 */
     public static void sendCommandCreationBlocked(ServerPlayer player) {
         sendActionBar(player,
                 ServerTranslations.text(player, COMMAND_CREATION_BLOCKED),
@@ -58,12 +58,8 @@ public final class QuotaFeedback {
         QuotaService.QuotaUsage usage = QuotaService.getUsage(server, ownerId);
         sendActionBar(player,
                 ServerTranslations.text(player, QUOTA_PROGRESS,
-                        usage.owned(), formatLimit(usage.limit())),
+                        usage.owned(), QuotaService.formatLimit(usage.limit())),
                 ChatFormatting.WHITE);
-    }
-
-    private static String formatLimit(int limit) {
-        return limit < 0 ? "∞" : Integer.toString(limit);
     }
 
     private static void sendActionBar(ServerPlayer player, Component message, ChatFormatting color) {

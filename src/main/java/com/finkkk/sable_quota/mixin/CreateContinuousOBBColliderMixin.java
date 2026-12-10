@@ -9,21 +9,20 @@ import org.spongepowered.asm.mixin.injection.Coerce;
 import org.spongepowered.asm.mixin.injection.Redirect;
 
 /**
- * Prevents Create's continuous OBB collider from dereferencing a missing
- * separation axis for a completely degenerate discrete collision candidate.
+ * 防止 Create 6.0.10 连续 OBB 碰撞器在完全退化的离散碰撞候选下解引用为 {@code null} 的分离轴而崩溃。
+ *
+ * <p>目标属于可选依赖 Create，因此配置为 {@code @Pseudo} 且 {@code require = 0}，未安装 Create 时自动跳过。</p>
  */
 @Pseudo
 @Mixin(targets = "com.simibubi.create.foundation.collision.ContinuousOBBCollider", remap = false)
 public abstract class CreateContinuousOBBColliderMixin {
 
     /**
-     * Create 6.0.10 leaves {@code axis} null when every tested projection has
-     * zero centre distance. In that case its discrete fallback cannot produce
-     * a meaningful response and would otherwise dereference {@code axis.x}.
-     * Treat only that candidate as unresolved so the remaining collision
-     * candidates can still be evaluated normally.
+     * 当所有测试投影轴上的中心距均为 0 时，Create 6.0.10 会将 {@code axis} 保持为 {@code null}，
+     * 随后离散回退分支读取 {@code axis.x} 会直接抛出 {@link NullPointerException}。
+     * 此处仅将缺失分离轴的退化候选视为未命中，确保其余正常碰撞候选不受影响。
      */
-    @Dynamic("Target method and manifold fields belong to the optional Create mod")
+    @Dynamic("目标方法与字段来自可选的 Create 模组")
     @Redirect(
             method = "collideMany",
             at = @At(

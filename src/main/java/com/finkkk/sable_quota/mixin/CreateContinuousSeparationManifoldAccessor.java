@@ -6,8 +6,8 @@ import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.gen.Accessor;
 
 /**
- * Exposes the two values used to decide whether Create has a resolvable
- * discrete collision. The target belongs to the optional Create dependency.
+ * 暴露 Create 连续碰撞流形中的两个内部字段，供 {@link CreateContinuousOBBColliderMixin}
+ * 判断当前离散碰撞是否存在有效的分离轴。目标属于可选依赖 Create。
  */
 @Pseudo
 @Mixin(targets = "com.simibubi.create.foundation.collision.ContinuousOBBCollider$ContinuousSeparationManifold", remap = false)

@@ -12,10 +12,12 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * 在 Simulated 物理装配器的服务端执行边界阻止无归属创建。
+ * 在 Simulated 1.3.x 物理装配器（{@code PhysicsAssemblerBlockEntity#assembleOrDisassemble}）的服务端执行边界
+ * 阻止无归属创建。
  *
- * <p>目标是可选模组，因此使用伪 Mixin 保证未安装 Simulated 时仍能加载。
- * 已经位于 Sub-Level 内的装配器属于拆卸操作，必须放行以便玩家回收结构。</p>
+ * <p>Simulated 1.3.3 允许 Create 机械手（{@code DeployerFakePlayer}）直接触发物理装配器；
+ * 机械手绕过了客户端 {@code AssemblePacket}，不存在有效玩家上下文，因此会在此处被安全拦截，
+ * 防止自动化机器无限刷出无归属物理结构。位于 Sub-Level 内的装配器属于拆卸回收操作，始终放行。</p>
  */
 @Pseudo
 @Mixin(targets = "dev.simulated_team.simulated.content.blocks.physics_assembler.PhysicsAssemblerBlockEntity", remap = false)
@@ -29,7 +31,7 @@ public abstract class SimulatedPhysicsAssemblerMixin {
             return;
         }
 
-        // 位于 Sub-Level 内表示正在拆卸现有结构，而不是创建新结构。
+        // 位于 Sub-Level 内表示正在拆卸现有结构，而非创建新结构。
         if (Sable.HELPER.getContaining(level, assembler.getBlockPos()) == null
                 && !QuotaCreationContext.isActive()) {
             callback.cancel();

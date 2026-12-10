@@ -11,6 +11,7 @@
   "command.sable_quota.list_loaded": "- %s: dimension %s, position [%s, %s, %s] (currently loaded)",
   "command.sable_quota.list_unloaded": "- %s: dimension %s, position [%s, %s, %s] (unloaded, last known position)",
   "command.sable_quota.list_unknown": "- %s: no position is available yet; it will be captured when the structure loads.",
+  "command.sable_quota.list_copy_uuid": "Click to copy structure UUID",
   "command.sable_quota.source.player_override": "player override",
   "command.sable_quota.source.operator_default": "operator default",
   "command.sable_quota.source.player_default": "regular-player default",
