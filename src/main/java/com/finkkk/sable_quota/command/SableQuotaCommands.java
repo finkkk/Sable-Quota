@@ -2,6 +2,9 @@ package com.finkkk.sable_quota.command;
 
 import com.finkkk.sable_quota.QuotaConfig;
 import com.finkkk.sable_quota.SableQuota;
+import com.finkkk.sable_quota.blacklist.DimensionPolicy;
+import com.finkkk.sable_quota.blacklist.PhysicsBlacklist;
+import com.finkkk.sable_quota.compat.UnboundCompat;
 import com.finkkk.sable_quota.localization.ServerTranslations;
 import com.finkkk.sable_quota.quota.QuotaSavedData;
 import com.finkkk.sable_quota.quota.QuotaService;
@@ -19,15 +22,25 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.commands.arguments.GameProfileArgument;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -49,6 +62,26 @@ public final class SableQuotaCommands {
                             .stream()
                             .map(UUID::toString),
                     builder);
+
+    /** 为 {@code /sablequota blacklist check/add} 提供已注册方块 ID 自动补全。 */
+    private static final SuggestionProvider<CommandSourceStack> SUGGEST_BLOCK_IDS = (context, builder) ->
+            SharedSuggestionProvider.suggest(
+                    BuiltInRegistries.BLOCK.keySet().stream().map(ResourceLocation::toString),
+                    builder);
+
+    /** 为 {@code /sablequota blacklist remove} 提供当前配置黑名单条目的自动补全。 */
+    private static final SuggestionProvider<CommandSourceStack> SUGGEST_BLACKLIST_ENTRIES = (context, builder) ->
+            SharedSuggestionProvider.suggest(QuotaConfig.physicsForbiddenBlocks(), builder);
+
+    /** 为 {@code /sablequota dimension add/check} 提供服务器已加载维度 ID 自动补全。 */
+    private static final SuggestionProvider<CommandSourceStack> SUGGEST_SERVER_DIMENSIONS = (context, builder) ->
+            SharedSuggestionProvider.suggest(
+                    context.getSource().getServer().levelKeys().stream().map(key -> key.location().toString()),
+                    builder);
+
+    /** 为 {@code /sablequota dimension remove} 提供当前配置维度列表自动补全。 */
+    private static final SuggestionProvider<CommandSourceStack> SUGGEST_RESTRICTED_DIMENSIONS = (context, builder) ->
+            SharedSuggestionProvider.suggest(QuotaConfig.restrictedDimensions(), builder);
 
     private SableQuotaCommands() {
     }
@@ -102,6 +135,58 @@ public final class SableQuotaCommands {
                         .then(Commands.argument("structure_id", StringArgumentType.word())
                                 .suggests(SUGGEST_TRACKED_STRUCTURES)
                                 .executes(SableQuotaCommands::deleteStructure)))
+                .then(Commands.literal("untrack")
+                        .requires(source -> source.hasPermission(ADMIN_PERMISSION_LEVEL))
+                        .then(Commands.argument("structure_id", StringArgumentType.word())
+                                .suggests(SUGGEST_TRACKED_STRUCTURES)
+                                .executes(SableQuotaCommands::untrackStructure)))
+                .then(Commands.literal("blacklist")
+                        .requires(source -> source.hasPermission(ADMIN_PERMISSION_LEVEL))
+                        .then(Commands.literal("list")
+                                .executes(SableQuotaCommands::listPhysicsBlacklist))
+                        .then(Commands.literal("check")
+                                .executes(SableQuotaCommands::checkHeldOrLookedBlock)
+                                .then(Commands.argument("block_id", StringArgumentType.greedyString())
+                                        .suggests(SUGGEST_BLOCK_IDS)
+                                        .executes(SableQuotaCommands::checkBlockById)))
+                        .then(Commands.literal("add")
+                                .then(Commands.argument("entry", StringArgumentType.greedyString())
+                                        .suggests(SUGGEST_BLOCK_IDS)
+                                        .executes(SableQuotaCommands::addBlacklistEntry)))
+                        .then(Commands.literal("remove")
+                                .then(Commands.argument("entry", StringArgumentType.greedyString())
+                                        .suggests(SUGGEST_BLACKLIST_ENTRIES)
+                                        .executes(SableQuotaCommands::removeBlacklistEntry))))
+                .then(Commands.literal("dimension")
+                        .requires(source -> source.hasPermission(ADMIN_PERMISSION_LEVEL))
+                        .then(Commands.literal("status")
+                                .executes(SableQuotaCommands::dimensionStatus))
+                        .then(Commands.literal("list")
+                                .executes(SableQuotaCommands::dimensionStatus))
+                        .then(Commands.literal("enable")
+                                .executes(context -> setDimensionEnabled(context, true)))
+                        .then(Commands.literal("disable")
+                                .executes(context -> setDimensionEnabled(context, false)))
+                        .then(Commands.literal("mode")
+                                .then(Commands.literal("blacklist")
+                                        .executes(context -> setDimensionMode(context, DimensionPolicy.Mode.BLACKLIST)))
+                                .then(Commands.literal("whitelist")
+                                        .executes(context -> setDimensionMode(context, DimensionPolicy.Mode.WHITELIST))))
+                        .then(Commands.literal("add")
+                                .then(Commands.argument("dimension_id", StringArgumentType.greedyString())
+                                        .suggests(SUGGEST_SERVER_DIMENSIONS)
+                                        .executes(SableQuotaCommands::addRestrictedDimension)))
+                        .then(Commands.literal("remove")
+                                .then(Commands.argument("dimension_id", StringArgumentType.greedyString())
+                                        .suggests(SUGGEST_RESTRICTED_DIMENSIONS)
+                                        .executes(SableQuotaCommands::removeRestrictedDimension)))
+                        .then(Commands.literal("clear")
+                                .executes(SableQuotaCommands::clearRestrictedDimensions))
+                        .then(Commands.literal("check")
+                                .executes(SableQuotaCommands::checkCurrentDimension)
+                                .then(Commands.argument("dimension_id", StringArgumentType.greedyString())
+                                        .suggests(SUGGEST_SERVER_DIMENSIONS)
+                                        .executes(SableQuotaCommands::checkDimensionById))))
                 .then(Commands.literal("reload")
                         .requires(source -> source.hasPermission(ADMIN_PERMISSION_LEVEL))
                         .executes(SableQuotaCommands::reloadConfig)));
@@ -310,6 +395,307 @@ public final class SableQuotaCommands {
                     "command.sable_quota.delete_failed", structureId.toString(), safeMessage(exception)));
             return 0;
         }
+    }
+
+    private static int untrackStructure(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        String input = StringArgumentType.getString(context, "structure_id");
+        UUID structureId;
+        try {
+            structureId = UUID.fromString(input);
+        } catch (IllegalArgumentException exception) {
+            source.sendFailure(ServerTranslations.text(source,
+                    "command.sable_quota.delete_invalid_uuid", input));
+            return 0;
+        }
+
+        StructureDeletionService.UntrackResult result =
+                StructureDeletionService.untrackOrphan(source.getServer(), structureId);
+        return switch (result.status()) {
+            case UNTRACKED -> {
+                source.sendSuccess(() -> ServerTranslations.text(source,
+                        "command.sable_quota.untrack_success", structureId.toString()), true);
+                yield Command.SINGLE_SUCCESS;
+            }
+            case NOT_TRACKED -> {
+                source.sendFailure(ServerTranslations.text(source,
+                        "command.sable_quota.untrack_not_tracked", structureId.toString()));
+                yield 0;
+            }
+            case STILL_LOADED -> {
+                source.sendFailure(ServerTranslations.text(source,
+                        "command.sable_quota.untrack_still_loaded",
+                        structureId.toString(), result.loadedDimension().toString()));
+                yield 0;
+            }
+        };
+    }
+
+    private static int listPhysicsBlacklist(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        boolean enabled = QuotaConfig.enablePhysicsBlockBlacklist();
+        int tagCount = PhysicsBlacklist.countPrimaryTagBlocks();
+        List<String> customEntries = QuotaConfig.physicsForbiddenBlocks();
+        String statusKey = enabled
+                ? "command.sable_quota.blacklist.status_enabled"
+                : "command.sable_quota.blacklist.status_disabled";
+
+        source.sendSuccess(() -> ServerTranslations.text(
+                source,
+                "command.sable_quota.blacklist.list_header",
+                ServerTranslations.text(source, statusKey),
+                tagCount,
+                customEntries.size()), false);
+
+        if (UnboundCompat.isModLoaded()) {
+            String unboundStatusKey = QuotaConfig.enableUnboundAutoBlacklist()
+                    ? "command.sable_quota.blacklist.status_enabled"
+                    : "command.sable_quota.blacklist.status_disabled";
+            int unboundCount = PhysicsBlacklist.countUnboundAutoBlocks();
+            source.sendSuccess(() -> ServerTranslations.text(
+                    source,
+                    "command.sable_quota.blacklist.list_unbound_compat",
+                    ServerTranslations.text(source, unboundStatusKey),
+                    unboundCount), false);
+        }
+
+        if (customEntries.isEmpty()) {
+            source.sendSuccess(() -> ServerTranslations.text(
+                    source, "command.sable_quota.blacklist.list_custom_empty"), false);
+        } else {
+            source.sendSuccess(() -> ServerTranslations.text(
+                    source,
+                    "command.sable_quota.blacklist.list_custom_entries",
+                    String.join(", ", customEntries)), false);
+        }
+        return Command.SINGLE_SUCCESS;
+    }
+
+    private static int checkHeldOrLookedBlock(CommandContext<CommandSourceStack> context)
+            throws CommandSyntaxException {
+        CommandSourceStack source = context.getSource();
+        ServerPlayer player = source.getPlayerOrException();
+
+        ItemStack held = player.getMainHandItem();
+        if (!held.isEmpty() && held.getItem() instanceof BlockItem blockItem) {
+            return reportBlacklistCheck(source, blockItem.getBlock().defaultBlockState());
+        }
+
+        HitResult hit = player.pick(8.0D, 0.0F, false);
+        if (hit instanceof BlockHitResult blockHit && hit.getType() == HitResult.Type.BLOCK) {
+            BlockState lookedState = player.level().getBlockState(blockHit.getBlockPos());
+            if (!lookedState.isAir()) {
+                return reportBlacklistCheck(source, lookedState);
+            }
+        }
+
+        source.sendFailure(ServerTranslations.text(source, "command.sable_quota.blacklist.check_no_target"));
+        return 0;
+    }
+
+    private static int checkBlockById(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        String rawId = StringArgumentType.getString(context, "block_id").trim();
+        ResourceLocation blockId = ResourceLocation.tryParse(rawId);
+        if (blockId == null) {
+            source.sendFailure(ServerTranslations.text(source, "command.sable_quota.blacklist.invalid_entry", rawId));
+            return 0;
+        }
+        Optional<Block> block = BuiltInRegistries.BLOCK.getOptional(blockId);
+        if (block.isEmpty()) {
+            source.sendFailure(ServerTranslations.text(
+                    source, "command.sable_quota.blacklist.unknown_block", blockId.toString()));
+            return 0;
+        }
+        return reportBlacklistCheck(source, block.orElseThrow().defaultBlockState());
+    }
+
+    private static int reportBlacklistCheck(CommandSourceStack source, BlockState state) {
+        ResourceLocation blockId = BuiltInRegistries.BLOCK.getKey(state.getBlock());
+        PhysicsBlacklist.InspectionResult inspection = PhysicsBlacklist.inspect(state);
+        if (!inspection.matched()) {
+            source.sendSuccess(() -> ServerTranslations.text(
+                    source, "command.sable_quota.blacklist.check_allowed", blockId.toString()), false);
+            return Command.SINGLE_SUCCESS;
+        }
+
+        String key = QuotaConfig.enablePhysicsBlockBlacklist()
+                ? "command.sable_quota.blacklist.check_forbidden"
+                : "command.sable_quota.blacklist.check_forbidden_disabled";
+        source.sendSuccess(() -> ServerTranslations.text(
+                source, key, blockId.toString(), String.join(", ", inspection.sources())), false);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    private static int addBlacklistEntry(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        String rawEntry = StringArgumentType.getString(context, "entry");
+        String normalized = PhysicsBlacklist.normalizeEntry(rawEntry);
+        if (normalized == null) {
+            source.sendFailure(ServerTranslations.text(
+                    source, "command.sable_quota.blacklist.invalid_entry", rawEntry));
+            return 0;
+        }
+
+        boolean added = QuotaConfig.addPhysicsForbiddenEntry(normalized);
+        if (!added) {
+            source.sendFailure(ServerTranslations.text(
+                    source, "command.sable_quota.blacklist.already_exists", normalized));
+            return 0;
+        }
+
+        source.sendSuccess(() -> ServerTranslations.text(
+                source, "command.sable_quota.blacklist.added", normalized), true);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    private static int removeBlacklistEntry(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        String rawEntry = StringArgumentType.getString(context, "entry");
+        String normalized = PhysicsBlacklist.normalizeEntry(rawEntry);
+        String lookup = normalized != null ? normalized : rawEntry.trim();
+
+        boolean removed = QuotaConfig.removePhysicsForbiddenEntry(lookup);
+        if (!removed) {
+            source.sendFailure(ServerTranslations.text(
+                    source, "command.sable_quota.blacklist.not_found", lookup));
+            return 0;
+        }
+
+        source.sendSuccess(() -> ServerTranslations.text(
+                source, "command.sable_quota.blacklist.removed", lookup), true);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    private static int dimensionStatus(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        String enabledKey = QuotaConfig.enableDimensionRestriction()
+                ? "command.sable_quota.blacklist.status_enabled"
+                : "command.sable_quota.blacklist.status_disabled";
+        String modeKey = QuotaConfig.dimensionRestrictionMode() == DimensionPolicy.Mode.BLACKLIST
+                ? "command.sable_quota.dimension.mode_blacklist"
+                : "command.sable_quota.dimension.mode_whitelist";
+        String opBypassKey = QuotaConfig.allowOpBypassDimension()
+                ? "command.sable_quota.blacklist.status_enabled"
+                : "command.sable_quota.blacklist.status_disabled";
+        List<String> dims = QuotaConfig.restrictedDimensions();
+
+        source.sendSuccess(() -> ServerTranslations.text(
+                source,
+                "command.sable_quota.dimension.status_header",
+                ServerTranslations.text(source, enabledKey),
+                ServerTranslations.text(source, modeKey),
+                ServerTranslations.text(source, opBypassKey),
+                dims.size()), false);
+
+        if (dims.isEmpty()) {
+            source.sendSuccess(() -> ServerTranslations.text(
+                    source, "command.sable_quota.dimension.list_empty"), false);
+        } else {
+            source.sendSuccess(() -> ServerTranslations.text(
+                    source, "command.sable_quota.dimension.list_entries", String.join(", ", dims)), false);
+        }
+        return Command.SINGLE_SUCCESS;
+    }
+
+    private static int setDimensionEnabled(CommandContext<CommandSourceStack> context, boolean enabled) {
+        CommandSourceStack source = context.getSource();
+        QuotaConfig.setDimensionRestrictionEnabled(enabled);
+        String modeKey = QuotaConfig.dimensionRestrictionMode() == DimensionPolicy.Mode.BLACKLIST
+                ? "command.sable_quota.dimension.mode_blacklist"
+                : "command.sable_quota.dimension.mode_whitelist";
+        source.sendSuccess(() -> ServerTranslations.text(
+                source,
+                enabled ? "command.sable_quota.dimension.enabled" : "command.sable_quota.dimension.disabled",
+                ServerTranslations.text(source, modeKey)), true);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    private static int setDimensionMode(CommandContext<CommandSourceStack> context, DimensionPolicy.Mode mode) {
+        CommandSourceStack source = context.getSource();
+        QuotaConfig.setDimensionRestrictionMode(mode);
+        String modeKey = mode == DimensionPolicy.Mode.BLACKLIST
+                ? "command.sable_quota.dimension.mode_blacklist"
+                : "command.sable_quota.dimension.mode_whitelist";
+        source.sendSuccess(() -> ServerTranslations.text(
+                source,
+                "command.sable_quota.dimension.mode_set",
+                ServerTranslations.text(source, modeKey)), true);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    private static int addRestrictedDimension(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        String raw = StringArgumentType.getString(context, "dimension_id");
+        String normalized = DimensionPolicy.normalizeDimensionId(raw);
+        if (normalized == null) {
+            source.sendFailure(ServerTranslations.text(source, "command.sable_quota.dimension.invalid_id", raw));
+            return 0;
+        }
+        if (!QuotaConfig.addRestrictedDimension(normalized)) {
+            source.sendFailure(ServerTranslations.text(
+                    source, "command.sable_quota.dimension.already_exists", normalized));
+            return 0;
+        }
+        source.sendSuccess(() -> ServerTranslations.text(
+                source, "command.sable_quota.dimension.added", normalized), true);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    private static int removeRestrictedDimension(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        String raw = StringArgumentType.getString(context, "dimension_id");
+        String normalized = DimensionPolicy.normalizeDimensionId(raw);
+        String lookup = normalized != null ? normalized : raw.trim();
+        if (!QuotaConfig.removeRestrictedDimension(lookup)) {
+            source.sendFailure(ServerTranslations.text(source, "command.sable_quota.dimension.not_found", lookup));
+            return 0;
+        }
+        source.sendSuccess(() -> ServerTranslations.text(
+                source, "command.sable_quota.dimension.removed", lookup), true);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    private static int clearRestrictedDimensions(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        int removed = QuotaConfig.clearRestrictedDimensions();
+        source.sendSuccess(() -> ServerTranslations.text(
+                source, "command.sable_quota.dimension.cleared", removed), true);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    private static int checkCurrentDimension(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        return reportDimensionCheck(source, source.getLevel().dimension().location());
+    }
+
+    private static int checkDimensionById(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        String raw = StringArgumentType.getString(context, "dimension_id").trim();
+        ResourceLocation dimId = ResourceLocation.tryParse(raw);
+        if (dimId == null) {
+            source.sendFailure(ServerTranslations.text(source, "command.sable_quota.dimension.invalid_id", raw));
+            return 0;
+        }
+        return reportDimensionCheck(source, dimId);
+    }
+
+    private static int reportDimensionCheck(CommandSourceStack source, ResourceLocation dimId) {
+        if (!QuotaConfig.enableDimensionRestriction()) {
+            source.sendSuccess(() -> ServerTranslations.text(
+                    source, "command.sable_quota.dimension.check_disabled", dimId.toString()), false);
+            return Command.SINGLE_SUCCESS;
+        }
+        boolean blocked = DimensionPolicy.isDimensionBlockedByPolicy(dimId);
+        String modeKey = QuotaConfig.dimensionRestrictionMode() == DimensionPolicy.Mode.BLACKLIST
+                ? "command.sable_quota.dimension.mode_blacklist"
+                : "command.sable_quota.dimension.mode_whitelist";
+        source.sendSuccess(() -> ServerTranslations.text(
+                source,
+                blocked ? "command.sable_quota.dimension.check_blocked" : "command.sable_quota.dimension.check_allowed",
+                dimId.toString(),
+                ServerTranslations.text(source, modeKey)), false);
+        return Command.SINGLE_SUCCESS;
     }
 
     private static String safeMessage(Exception exception) {

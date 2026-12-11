@@ -1,5 +1,6 @@
 package com.finkkk.sable_quota.mixin;
 
+import com.finkkk.sable_quota.blacklist.DimensionPolicy;
 import com.finkkk.sable_quota.compat.SimulatedCompatHandler;
 import com.finkkk.sable_quota.localization.QuotaFeedback;
 import com.finkkk.sable_quota.quota.QuotaCreationContext;
@@ -18,8 +19,6 @@ import org.spongepowered.asm.mixin.injection.Coerce;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-import java.util.UUID;
-
 /**
  * 在 Simulated 1.3.x 物理装配器网络包（{@code AssemblePacket#handle}）进入服务端处理时校验额度并建立玩家归属上下文。
  *
@@ -37,7 +36,7 @@ public abstract class SimulatedAssemblePacketMixin {
     @Unique
     private boolean sableQuota$creationContextStarted;
     @Unique
-    private UUID sableQuota$previousOwner;
+    private QuotaCreationContext.Scope sableQuota$previousScope;
 
     @Shadow(remap = false)
     public abstract BlockPos pos();
@@ -46,7 +45,7 @@ public abstract class SimulatedAssemblePacketMixin {
     @Inject(method = "handle", at = @At("HEAD"), cancellable = true, remap = false)
     private void sableQuota$notifyPlayer(@Coerce Object context, CallbackInfo callback) {
         sableQuota$creationContextStarted = false;
-        sableQuota$previousOwner = null;
+        sableQuota$previousScope = null;
 
         ServerPlayer player = SimulatedCompatHandler.resolvePacketPlayer(context);
         if (player == null) {
@@ -63,13 +62,19 @@ public abstract class SimulatedAssemblePacketMixin {
             return;
         }
 
+        if (!DimensionPolicy.isAssemblyAllowed(level, player.getUUID())) {
+            DimensionPolicy.notifyDimensionBlocked(player, level.dimension().location());
+            callback.cancel();
+            return;
+        }
+
         if (!QuotaService.hasCapacity(player)) {
             QuotaFeedback.sendCreationBlocked(player);
             callback.cancel();
             return;
         }
 
-        sableQuota$previousOwner = QuotaCreationContext.beginScoped(player.getUUID());
+        sableQuota$previousScope = QuotaCreationContext.beginScoped(player.getUUID());
         sableQuota$creationContextStarted = true;
     }
 
@@ -77,8 +82,8 @@ public abstract class SimulatedAssemblePacketMixin {
     @Inject(method = "handle", at = @At("RETURN"), remap = false)
     private void sableQuota$clearCreationContext(@Coerce Object context, CallbackInfo callback) {
         if (sableQuota$creationContextStarted) {
-            QuotaCreationContext.restore(sableQuota$previousOwner);
-            sableQuota$previousOwner = null;
+            QuotaCreationContext.restore(sableQuota$previousScope);
+            sableQuota$previousScope = null;
             sableQuota$creationContextStarted = false;
         }
     }

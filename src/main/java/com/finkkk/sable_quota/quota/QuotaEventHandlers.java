@@ -1,6 +1,7 @@
 package com.finkkk.sable_quota.quota;
 
 import com.finkkk.sable_quota.localization.QuotaFeedback;
+import com.finkkk.sable_quota.network.QuotaNetwork;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
@@ -81,8 +82,9 @@ public final class QuotaEventHandlers {
         QuotaCreationContext.end();
     }
 
-    /** 服务器停止时释放该实例关联的延迟装配队列与线程上下文。 */
+    /** 服务器停止时释放该实例关联的延迟装配队列、网络节流缓存与线程上下文。 */
     public static void onServerStopped(ServerStoppedEvent event) {
         QuotaCreationContext.clearServer(event.getServer());
+        QuotaNetwork.clearServerState();
     }
 }

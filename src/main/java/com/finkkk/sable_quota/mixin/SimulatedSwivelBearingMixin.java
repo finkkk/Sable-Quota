@@ -1,5 +1,6 @@
 package com.finkkk.sable_quota.mixin;
 
+import com.finkkk.sable_quota.blacklist.DimensionPolicy;
 import com.finkkk.sable_quota.localization.QuotaFeedback;
 import com.finkkk.sable_quota.quota.QuotaCreationContext;
 import com.finkkk.sable_quota.quota.QuotaService;
@@ -30,13 +31,13 @@ public abstract class SimulatedSwivelBearingMixin {
     @Unique
     private boolean sableQuota$creationContextStarted;
     @Unique
-    private UUID sableQuota$previousOwner;
+    private QuotaCreationContext.Scope sableQuota$previousScope;
 
     @Dynamic("目标方法来自可选的 Simulated 模组")
     @Inject(method = "assemble", at = @At("HEAD"), cancellable = true, remap = false)
     private void sableQuota$blockAssembly(CallbackInfo callback) {
         sableQuota$creationContextStarted = false;
-        sableQuota$previousOwner = null;
+        sableQuota$previousScope = null;
 
         BlockEntity bearing = (BlockEntity) (Object) this;
         if (!(bearing.getLevel() instanceof ServerLevel level)) {
@@ -44,6 +45,11 @@ public abstract class SimulatedSwivelBearingMixin {
         }
 
         UUID ownerId = QuotaCreationContext.consumeSwivelBearing(level, bearing.getBlockPos());
+        if (!DimensionPolicy.isAssemblyAllowed(level, ownerId)) {
+            DimensionPolicy.notifyDimensionBlocked(level, ownerId);
+            callback.cancel();
+            return;
+        }
         if (ownerId == null || !QuotaService.hasCapacity(level.getServer(), ownerId)) {
             ServerPlayer player = ownerId == null ? null : level.getServer().getPlayerList().getPlayer(ownerId);
             if (player != null) {
@@ -53,7 +59,7 @@ public abstract class SimulatedSwivelBearingMixin {
             return;
         }
 
-        sableQuota$previousOwner = QuotaCreationContext.beginScoped(ownerId);
+        sableQuota$previousScope = QuotaCreationContext.beginScoped(ownerId);
         sableQuota$creationContextStarted = true;
     }
 
@@ -61,8 +67,8 @@ public abstract class SimulatedSwivelBearingMixin {
     @Inject(method = "assemble", at = @At("RETURN"), remap = false)
     private void sableQuota$clearCreationContext(CallbackInfo callback) {
         if (sableQuota$creationContextStarted) {
-            QuotaCreationContext.restore(sableQuota$previousOwner);
-            sableQuota$previousOwner = null;
+            QuotaCreationContext.restore(sableQuota$previousScope);
+            sableQuota$previousScope = null;
             sableQuota$creationContextStarted = false;
         }
     }

@@ -1,5 +1,6 @@
 package com.finkkk.sable_quota.mixin;
 
+import com.finkkk.sable_quota.blacklist.DimensionPolicy;
 import com.finkkk.sable_quota.quota.QuotaCreationContext;
 import dev.ryanhcode.sable.Sable;
 import net.minecraft.server.level.ServerLevel;
@@ -32,9 +33,15 @@ public abstract class SimulatedPhysicsAssemblerMixin {
         }
 
         // 位于 Sub-Level 内表示正在拆卸现有结构，而非创建新结构。
-        if (Sable.HELPER.getContaining(level, assembler.getBlockPos()) == null
-                && !QuotaCreationContext.isActive()) {
-            callback.cancel();
+        if (Sable.HELPER.getContaining(level, assembler.getBlockPos()) == null) {
+            if (!QuotaCreationContext.isActive()) {
+                callback.cancel();
+                return;
+            }
+            if (!DimensionPolicy.isAssemblyAllowed(level, QuotaCreationContext.peekCurrentOwner())) {
+                DimensionPolicy.notifyDimensionBlocked(level, QuotaCreationContext.peekCurrentOwner());
+                callback.cancel();
+            }
         }
     }
 

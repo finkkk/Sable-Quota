@@ -7,11 +7,14 @@ Sable Quota 是面向 Minecraft 1.21.1、NeoForge 与 Sable 的服务端物理�
 - 为普通玩家和 OP 分别设置默认结构上限，`-1` 表示无限。
 - 支持按玩家 UUID 设置个人上限，玩家离线或服务器重启后仍然保留。
 - 记录结构 UUID、所有者和最后已知位置，普通卸载不会释放或误减额度。
-- 覆盖 Simulated 物理装配器、旋转轴承和受支持的 Sable 单结构装配命令。
+- 覆盖 Simulated 物理装配器、旋转轴承、受支持的 Sable 装配命令，以及可选附属模组 **Let It Walk**、**Sable Photomancy（Sable 蓝图）**、**Simulated Coasters**、**Create Aeronautics Toolgun（工具枪）** 的全部物理化入口。
 - 创建达到上限时直接取消操作，并通过 Action Bar 提示当前数量和上限。
 - 在玩家破坏方块前预测结构断裂结果，避免一次断裂批量生成碎片而绕过额度。
 - Sable 自动拆分出的新结构继承原结构所有者，并分别占用额度。
 - 提供结构列表、坐标查询和按 UUID 强制删除功能；删除目标当前未加载时同样可处理。
+- 新增**全局防物理化方块黑名单**（四层防护 + 双入口配置）：支持统一数据包标签 `#sable_quota:physics_forbidden`（自动桥接 Simulated、Let It Walk、Create、Sable Photomancy 四大生态标签）与 TOML 自定义配置，内置 Unbound 高危方块可选预设，并覆盖 Sable 底层搬运兜底与 Sub-Level 船体甲板内防放置/防激活。
+- 新增**维度物理化黑名单 / 白名单**：支持总开关、黑名单（禁止列表维度物理化）或白名单（仅允许列表维度物理化）模式、OP 豁免开关及全套 `/sablequota dimension` 热更新管理指令，覆盖全部物理化模组、在禁止物理化的维度内同步禁用蜂蜜胶（`simulated:honey_glue`），且不影响将已有结构拆回世界。
+- 新增**物理结构终端**（`sable_quota:quota_terminal`）与**物理结构扩容许可**（`sable_quota:quota_permit`），统一收纳于独立创造模式分类**Sable 物理配额**：终端右键打开可视化界面查看物理体与坐标（OP 可查看全服并二次确认远程删除）；扩容许可右键使用永久为玩家 +1 物理结构额度（受服务端最大扩容上限约束，默认由 2 个最高可扩至 5 个）。
 - 提供第三方模组 API，用于安全地代表玩家创建单个 Sable 结构。
 - 兼容修复 Create 连续 OBB 碰撞在退化情况下分离轴为 `null` 导致的崩溃。
 
@@ -21,13 +24,19 @@ Sable Quota 是面向 Minecraft 1.21.1、NeoForge 与 Sable 的服务端物理�
 - NeoForge：`21.1.233+`（已针对 `21.1.268` 编译校验；搭配 Create Aeronautics `1.3.3` 时需 `21.1.247+`）
 - Sable：`2.0.6+`（必需，已适配 `2.0.6` 的 `SubLevelLoadingTicket` record API）
 - Create Aeronautics / Simulated：已针对 `1.3.3`（内置 `simulated 1.3.3`）校验物理装配器与旋转轴承兼容，未安装时相关兼容代码会自动跳过。
+- 可选附属模组零依赖兼容（全部采用 `@Pseudo` + `require = 0`，未安装其中任意一个或全部时均可正常运行）：
+  - **Let It Walk**（`1.0.0`）：步行机装配演出前及实际装配时按 `1 + 全部腿段` 精确校验并批量归属配额。
+  - **Sable Photomancy / Sable 蓝图**（`1.0.1`）：覆盖 `/sableblueprint load`、创造蓝图工具与相机投放、生存投影仪（手动/红石）以及生存蓝图炮增量建造。
+  - **Simulated Coasters**（`0.1.6`）：覆盖气球附着、铆钉放置、铆钉拆解拆分以及过山车车厢生成，被拦截时不消耗物品。
+  - **Create Aeronautics Toolgun / 工具枪**（`0.3.9`）：覆盖工具枪蓝图加载、便携结构容器放出以及便携打印机投放，按多子结构总数预校验且失败不消耗容器。
+  - **Unbound**（可选联动）：运行时自动检测是否安装 `unbound`，若已安装则自动将轨道核心、空间站关键组件、星门、造船厂、火箭/发射台、货船终端、光桥/电梯/缆车/拴系锚、多方块设施部件及 Boss 祭坛等 86 个高危方块加入防物理化黑名单（可通过 `enableUnboundAutoBlacklist` 一键开关；未安装时完全零开销跳过）。
 - Create：包含针对 `6.0.10` 的退化碰撞防崩兼容，未安装时相关兼容代码会自动跳过。
 
-Sable Quota **服务端必装、客户端可选**：
+Sable Quota **服务端与客户端均需安装**：
 
-- 配额判断、所有权数据、管理指令和服务端文本均由服务器处理，只在服务端安装即可使用完整配额功能。
-- Create 碰撞修复在每一端的本地游戏进程中生效。只在服务端安装只能保护服务端；如果希望客户端也避免同一碰撞崩溃，需要客户端安装相同版本的 Sable Quota。
-- 客户端安装 Sable Quota 时也必须具备其必需依赖 Sable。
+- 本模组注册了自定义物品（物理结构终端）、独立创造模式标签页及前后端同步数据包，联机时服务端与客户端需要安装相同版本。
+- 配额判断、所有权数据、远程删除权限复核与管理指令均由服务端权威处理。
+- Create 碰撞修复在服务端和客户端本地进程中同步生效。
 
 ## 配置
 
@@ -42,7 +51,10 @@ config/sable_quota-common.toml
 ```toml
 [quota]
 # 普通玩家默认结构上限；-1 为无限，0 为禁止创建。
-maxStructuresPerPlayer = 3
+maxStructuresPerPlayer = 2
+
+# 玩家通过扩容许可物品（sable_quota:quota_permit）最多可提升到的物理结构上限；-1 为不限制，0 为禁用。
+maxExpandableStructuresPerPlayer = 5
 
 # OP 默认结构上限；-1 为无限。
 maxStructuresPerOperator = -1
@@ -51,6 +63,41 @@ maxStructuresPerOperator = -1
 # 留空时按照玩家上报的客户端语言使用内置文本。
 # 支持 {owned} 和 {limit} 占位符。
 creationBlocked = ""
+
+[physicsBlacklist]
+# 全局防物理化方块黑名单总开关。
+enablePhysicsBlockBlacklist = true
+
+# 可选联动（Unbound）：检测到安装 Unbound 时，自动将其高危多方块/锚点/传送方块加入黑名单。
+enableUnboundAutoBlacklist = true
+
+# 自定义禁物理化黑名单，支持具体方块 ID（如 "unbound:orbital_heart"）或 #标签（如 "#c:relocation_not_supported"）。
+physicsForbiddenBlocks = []
+
+# 是否禁止在已物理化的 Sable Sub-Level 内手动放置黑名单方块。
+blockPlacementInSubLevel = true
+
+# 是否禁止在已物理化的 Sable Sub-Level 内右键交互/激活黑名单方块（不拦截左键挖掘）。
+blockInteractionInSubLevel = true
+
+# 强烈建议开启：允许将黑名单方块从 Sub-Level 反向拆解回主世界。
+subLevelAllowDisassembly = true
+
+# 是否允许 OP 豁免在 Sub-Level 内放置/交互黑名单方块。
+allowOpBypassPlacement = false
+
+[dimensionRestriction]
+# 维度物理化限制总开关。
+enableDimensionRestriction = false
+
+# 限制模式：BLACKLIST（列表内维度禁止物理化）或 WHITELIST（仅列表内维度允许物理化）。
+dimensionRestrictionMode = "BLACKLIST"
+
+# 受限维度 ID 列表，例如 ["minecraft:the_end", "unbound:orbital_space"]。
+restrictedDimensions = []
+
+# 是否允许 OP 绕过维度物理化黑/白名单限制。
+allowOpBypassDimension = false
 ```
 
 有效额度按以下优先级计算：
@@ -77,7 +124,18 @@ OP 状态不会缓存，玩家获得或失去 OP 权限后，下一次查询或�
 | `/sablequota remove <player> <amount>` | 2 | 减少当前有效上限，最低为 `0` |
 | `/sablequota reset <player>` | 2 | 删除个人上限，恢复使用普通玩家或 OP 默认值 |
 | `/sablequota delete <structure-uuid>` | 2 | 跨维度彻底删除指定 UUID 的结构（支持已追踪 UUID 自动补全），即使结构当前未加载 |
-| `/sablequota reload` | 2 | 校验并重新读取配置；失败时继续使用旧配置 |
+| `/sablequota untrack <structure-uuid>` | 2 | 仅清理配额表中的孤立/坏档记录以释放名额（结构仍在内存中加载时自动拒绝） |
+| `/sablequota blacklist list` | 2 | 查看防物理化黑名单启用状态、主标签方块数及 TOML 自定义条目 |
+| `/sablequota blacklist check [block_id]` | 2 | 排查手持/准星指向或指定 ID 的方块是否受防物理化保护及命中来源 |
+| `/sablequota blacklist add <id_or_#tag>` | 2 | 运行时向配置文件新增防物理化方块或标签，立即生效并保存 |
+| `/sablequota blacklist remove <id_or_#tag>` | 2 | 运行时从配置文件移除防物理化条目，立即生效并保存 |
+| `/sablequota dimension status` | 2 | 查看维度物理化限制启用状态、黑/白名单模式、OP 豁免与已配置维度 |
+| `/sablequota dimension enable \| disable` | 2 | 运行时一键开启或关闭维度物理化限制并保存配置 |
+| `/sablequota dimension mode blacklist \| whitelist` | 2 | 切换维度黑名单模式（禁列表内）或白名单模式（仅允许列表内） |
+| `/sablequota dimension add \| remove <dimension_id>` | 2 | 动态增删维度 ID（支持已加载维度自动补全），立即生效并保存 |
+| `/sablequota dimension clear` | 2 | 清空已配置维度列表并保存配置 |
+| `/sablequota dimension check [dimension_id]` | 2 | 检查当前所在维度或指定维度是否允许创建物理结构 |
+| `/sablequota reload` | 2 | 校验并重新读取配置（含配额、方块黑名单与维度策略）；失败时继续使用旧配置 |
 
 `add` 和 `remove` 的数量必须至少为 `1`。目标当前为无限额度时，需要先通过 `set` 设置有限上限。
 

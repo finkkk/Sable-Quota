@@ -1,5 +1,6 @@
 package com.finkkk.sable_quota.api;
 
+import com.finkkk.sable_quota.blacklist.DimensionPolicy;
 import com.finkkk.sable_quota.localization.QuotaFeedback;
 import com.finkkk.sable_quota.quota.QuotaCreationContext;
 import com.finkkk.sable_quota.quota.QuotaService;
@@ -7,7 +8,6 @@ import net.minecraft.server.level.ServerPlayer;
 
 import java.util.Objects;
 import java.util.Optional;
-import java.util.UUID;
 import java.util.function.Supplier;
 
 /**
@@ -54,16 +54,21 @@ public final class SableQuotaApi {
         Objects.requireNonNull(player, "player");
         Objects.requireNonNull(creation, "creation");
 
+        if (!DimensionPolicy.isAssemblyAllowed(player.serverLevel(), player.getUUID())) {
+            DimensionPolicy.notifyDimensionBlocked(player, player.serverLevel().dimension().location());
+            return Optional.empty();
+        }
+
         if (!QuotaService.hasCapacity(player)) {
             QuotaFeedback.sendCreationBlocked(player);
             return Optional.empty();
         }
 
-        UUID previousOwner = QuotaCreationContext.beginScoped(player.getUUID());
+        QuotaCreationContext.Scope previousScope = QuotaCreationContext.beginScoped(player.getUUID());
         try {
             return Optional.ofNullable(creation.get());
         } finally {
-            QuotaCreationContext.restore(previousOwner);
+            QuotaCreationContext.restore(previousScope);
         }
     }
 }

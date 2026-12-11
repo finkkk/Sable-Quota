@@ -21,16 +21,32 @@ public final class QuotaService {
 
     /** 判断在线玩家是否仍有可用额度（上限为 {@code -1} 时始终返回 {@code true}）。 */
     public static boolean hasCapacity(ServerPlayer player) {
+        return hasCapacity(player, 1);
+    }
+
+    /** 判断在线玩家是否能一次性容纳 {@code requiredSlots} 个新物理结构。 */
+    public static boolean hasCapacity(ServerPlayer player, int requiredSlots) {
+        if (requiredSlots <= 0) {
+            return true;
+        }
         QuotaSavedData data = QuotaSavedData.get(player.getServer());
         int limit = getLimitInfo(player.getServer(), player.getGameProfile(), data).limit();
-        return limit < 0 || data.countOwnedBy(player.getUUID()) < limit;
+        return limit < 0 || (long) data.countOwnedBy(player.getUUID()) + requiredSlots <= limit;
     }
 
     /** 按 UUID 判断玩家（可离线）是否仍有可用额度。 */
     public static boolean hasCapacity(MinecraftServer server, UUID playerId) {
+        return hasCapacity(server, playerId, 1);
+    }
+
+    /** 按 UUID 判断玩家（可离线）是否能一次性容纳 {@code requiredSlots} 个新物理结构。 */
+    public static boolean hasCapacity(MinecraftServer server, UUID playerId, int requiredSlots) {
+        if (requiredSlots <= 0) {
+            return true;
+        }
         QuotaSavedData data = QuotaSavedData.get(server);
         int limit = getLimit(server, playerId, data);
-        return limit < 0 || data.countOwnedBy(playerId) < limit;
+        return limit < 0 || (long) data.countOwnedBy(playerId) + requiredSlots <= limit;
     }
 
     /**

@@ -1,6 +1,7 @@
 package com.finkkk.sable_quota.compat;
 
 import com.finkkk.sable_quota.SableQuota;
+import com.finkkk.sable_quota.blacklist.DimensionPolicy;
 import com.finkkk.sable_quota.localization.QuotaFeedback;
 import com.finkkk.sable_quota.quota.QuotaCreationContext;
 import com.finkkk.sable_quota.quota.QuotaService;
@@ -69,6 +70,13 @@ public final class SimulatedCompatHandler {
         BlockState state = level.getBlockState(event.getPos());
         if (!BuiltInRegistries.BLOCK.getKey(state.getBlock()).equals(SIMULATED_SWIVEL_BEARING)
                 || getBooleanProperty(state, ASSEMBLED_PROPERTY)) {
+            return;
+        }
+
+        if (!DimensionPolicy.isAssemblyAllowed(level, player.getUUID())) {
+            event.setCanceled(true);
+            event.setCancellationResult(InteractionResult.FAIL);
+            DimensionPolicy.notifyDimensionBlocked(player, level.dimension().location());
             return;
         }
 

@@ -169,6 +169,11 @@ public final class QuotaSavedData extends SavedData {
         return structureOwners.isEmpty() ? List.of() : List.copyOf(structureOwners.keySet());
     }
 
+    /** 返回全服所有“结构 UUID → 所有者 UUID”映射的只读快照，供管理员终端界面展示使用。 */
+    public Map<UUID, UUID> getAllStructureOwners() {
+        return structureOwners.isEmpty() ? Map.of() : Map.copyOf(structureOwners);
+    }
+
     public StructureLocation getStructureLocation(UUID structureId) {
         return structureLocations.get(structureId);
     }
