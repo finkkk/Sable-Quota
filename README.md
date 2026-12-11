@@ -125,6 +125,8 @@ OP 状态不会缓存，玩家获得或失去 OP 权限后，下一次查询或�
 | `/sablequota reset <player>` | 2 | 删除个人上限，恢复使用普通玩家或 OP 默认值 |
 | `/sablequota delete <structure-uuid>` | 2 | 跨维度彻底删除指定 UUID 的结构（支持已追踪 UUID 自动补全），即使结构当前未加载 |
 | `/sablequota untrack <structure-uuid>` | 2 | 仅清理配额表中的孤立/坏档记录以释放名额（结构仍在内存中加载时自动拒绝） |
+| `/sablequota untrack <structure-uuid> force` | 2 | 解除配额追踪并释放名额，保留世界中的结构 |
+| `/sablequota transfer <structure-uuid> <player>` | 2 | 将已追踪结构转给有剩余名额的玩家，可操作已加载或未加载的结构 |
 | `/sablequota blacklist list` | 2 | 查看防物理化黑名单启用状态、主标签方块数及 TOML 自定义条目 |
 | `/sablequota blacklist check [block_id]` | 2 | 排查手持/准星指向或指定 ID 的方块是否受防物理化保护及命中来源 |
 | `/sablequota blacklist add <id_or_#tag>` | 2 | 运行时向配置文件新增防物理化方块或标签，立即生效并保存 |
@@ -138,6 +140,8 @@ OP 状态不会缓存，玩家获得或失去 OP 权限后，下一次查询或�
 | `/sablequota reload` | 2 | 校验并重新读取配置（含配额、方块黑名单与维度策略）；失败时继续使用旧配置 |
 
 `add` 和 `remove` 的数量必须至少为 `1`。目标当前为无限额度时，需要先通过 `set` 设置有限上限。
+
+OP 代建后可用 `transfer` 将结构记到实际使用者名下。转移后，拆分出的结构会按原有规则继承新所有者。对公共设施执行 `untrack … force` 后，结构会从配额列表和终端中移除，后续拆分也不会继承原所有者。
 
 `delete` 会通过 Sable 的结构生命周期清理实体、Plot 占用、强制加载票据、磁盘数据和配额记录。该操作不可撤销，执行前必须确认结构 UUID。
 

@@ -22,6 +22,7 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.commands.arguments.GameProfileArgument;
+import net.minecraft.commands.arguments.UuidArgument;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
@@ -54,7 +55,7 @@ public final class SableQuotaCommands {
     private static final int STRUCTURES_PER_PAGE = 10;
     private static final int ADMIN_PERMISSION_LEVEL = 2;
 
-    /** 为 {@code /sablequota delete <structure_id>} 提供当前已追踪结构的 UUID 自动补全。 */
+    /** 为结构管理指令提供当前已追踪结构的 UUID 自动补全。 */
     private static final SuggestionProvider<CommandSourceStack> SUGGEST_TRACKED_STRUCTURES = (context, builder) ->
             SharedSuggestionProvider.suggest(
                     QuotaSavedData.get(context.getSource().getServer())
@@ -139,7 +140,15 @@ public final class SableQuotaCommands {
                         .requires(source -> source.hasPermission(ADMIN_PERMISSION_LEVEL))
                         .then(Commands.argument("structure_id", StringArgumentType.word())
                                 .suggests(SUGGEST_TRACKED_STRUCTURES)
-                                .executes(SableQuotaCommands::untrackStructure)))
+                                .executes(context -> untrackStructure(context, false))
+                                .then(Commands.literal("force")
+                                        .executes(context -> untrackStructure(context, true)))))
+                .then(Commands.literal("transfer")
+                        .requires(source -> source.hasPermission(ADMIN_PERMISSION_LEVEL))
+                        .then(Commands.argument("structure_id", UuidArgument.uuid())
+                                .suggests(SUGGEST_TRACKED_STRUCTURES)
+                                .then(Commands.argument("player", GameProfileArgument.gameProfile())
+                                        .executes(SableQuotaCommands::transferStructure))))
                 .then(Commands.literal("blacklist")
                         .requires(source -> source.hasPermission(ADMIN_PERMISSION_LEVEL))
                         .then(Commands.literal("list")
@@ -397,7 +406,40 @@ public final class SableQuotaCommands {
         }
     }
 
-    private static int untrackStructure(CommandContext<CommandSourceStack> context) {
+    private static int transferStructure(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+        CommandSourceStack source = context.getSource();
+        UUID structureId = UuidArgument.getUuid(context, "structure_id");
+        GameProfile target = getSingleProfile(context);
+        Component targetName = profileDisplayName(target);
+        MinecraftServer server = source.getServer();
+        QuotaSavedData data = QuotaSavedData.get(server);
+        UUID originalOwnerId = data.getStructureOwner(structureId);
+        if (originalOwnerId == null) {
+            source.sendFailure(ServerTranslations.text(source,
+                    "command.sable_quota.transfer_not_tracked", structureId.toString()));
+            return 0;
+        }
+        if (originalOwnerId.equals(target.getId())) {
+            source.sendFailure(ServerTranslations.text(source,
+                    "command.sable_quota.transfer_same_owner", targetName, structureId.toString()));
+            return 0;
+        }
+        if (!QuotaService.hasCapacity(server, target.getId())) {
+            source.sendFailure(ServerTranslations.text(source,
+                    "command.sable_quota.transfer_no_capacity", targetName));
+            return 0;
+        }
+
+        data.transferStructure(structureId, target.getId());
+        server.overworld().getDataStorage().save();
+        SableQuota.LOGGER.info("Transferred Sable structure quota record {} from {} to {}",
+                structureId, originalOwnerId, target.getId());
+        source.sendSuccess(() -> ServerTranslations.text(source,
+                "command.sable_quota.transfer_success", structureId.toString(), targetName), true);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    private static int untrackStructure(CommandContext<CommandSourceStack> context, boolean force) {
         CommandSourceStack source = context.getSource();
         String input = StringArgumentType.getString(context, "structure_id");
         UUID structureId;
@@ -409,12 +451,14 @@ public final class SableQuotaCommands {
             return 0;
         }
 
-        StructureDeletionService.UntrackResult result =
-                StructureDeletionService.untrackOrphan(source.getServer(), structureId);
+        StructureDeletionService.UntrackResult result = force
+                ? StructureDeletionService.untrackQuotaRecord(source.getServer(), structureId)
+                : StructureDeletionService.untrackOrphan(source.getServer(), structureId);
         return switch (result.status()) {
             case UNTRACKED -> {
                 source.sendSuccess(() -> ServerTranslations.text(source,
-                        "command.sable_quota.untrack_success", structureId.toString()), true);
+                        force ? "command.sable_quota.untrack_force_success" : "command.sable_quota.untrack_success",
+                        structureId.toString()), true);
                 yield Command.SINGLE_SUCCESS;
             }
             case NOT_TRACKED -> {

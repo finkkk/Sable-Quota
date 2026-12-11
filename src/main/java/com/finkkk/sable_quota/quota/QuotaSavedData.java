@@ -236,17 +236,22 @@ public final class QuotaSavedData extends SavedData {
         return sourceOwner != null && addStructure(structureId, sourceOwner) ? sourceOwner : null;
     }
 
+    /** 转移已追踪结构的归属，保留最后已知坐标。由调用方先校验接收者额度。 */
+    public void transferStructure(UUID structureId, UUID newOwnerId) {
+        UUID oldOwnerId = structureOwners.get(structureId);
+        if (oldOwnerId == null || oldOwnerId.equals(newOwnerId)) {
+            return;
+        }
+        unindexOwnership(structureId, oldOwnerId);
+        indexOwnership(structureId, newOwnerId);
+        setDirty();
+    }
+
     /** 移除结构的所有权、反向索引与最后已知坐标，返回原所有者 UUID（无记录时返回 {@code null}）。 */
     public UUID removeStructure(UUID structureId) {
         UUID ownerId = structureOwners.remove(structureId);
         if (ownerId != null) {
-            Set<UUID> structures = ownerStructures.get(ownerId);
-            if (structures != null) {
-                structures.remove(structureId);
-                if (structures.isEmpty()) {
-                    ownerStructures.remove(ownerId);
-                }
-            }
+            unindexOwnership(structureId, ownerId);
             structureLocations.remove(structureId);
             setDirty();
         }
@@ -256,6 +261,16 @@ public final class QuotaSavedData extends SavedData {
     private void indexOwnership(UUID structureId, UUID ownerId) {
         structureOwners.put(structureId, ownerId);
         ownerStructures.computeIfAbsent(ownerId, ignored -> new LinkedHashSet<>()).add(structureId);
+    }
+
+    private void unindexOwnership(UUID structureId, UUID ownerId) {
+        Set<UUID> structures = ownerStructures.get(ownerId);
+        if (structures != null) {
+            structures.remove(structureId);
+            if (structures.isEmpty()) {
+                ownerStructures.remove(ownerId);
+            }
+        }
     }
 
     public record StructureLocation(ResourceLocation dimension, double x, double y, double z) {

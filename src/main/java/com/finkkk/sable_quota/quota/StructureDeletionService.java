@@ -121,7 +121,11 @@ public final class StructureDeletionService {
                 return new UntrackResult(UntrackStatus.STILL_LOADED, null, level.dimension().location());
             }
         }
+        return untrackQuotaRecord(server, structureId);
+    }
 
+    /** 解除结构的配额归属，保留世界中的结构。管理员可显式对已加载目标执行。 */
+    public static UntrackResult untrackQuotaRecord(MinecraftServer server, UUID structureId) {
         QuotaSavedData data = QuotaSavedData.get(server);
         UUID ownerId = data.removeStructure(structureId);
         if (ownerId == null) {
@@ -129,7 +133,7 @@ public final class StructureDeletionService {
         }
 
         server.overworld().getDataStorage().save();
-        SableQuota.LOGGER.info("Untracked orphaned Sable structure quota record {} (former owner: {})",
+        SableQuota.LOGGER.info("Untracked Sable structure quota record {} (former owner: {})",
                 structureId, ownerId);
         return new UntrackResult(UntrackStatus.UNTRACKED, ownerId, null);
     }
